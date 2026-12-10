@@ -1,0 +1,87 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    color-scheme: dark;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-ink font-sans text-chalk antialiased;
+    background-image:
+      radial-gradient(60rem 40rem at 15% -20%, rgba(200, 250, 75, 0.06), transparent 60%),
+      radial-gradient(50rem 35rem at 100% 0%, rgba(167, 139, 250, 0.06), transparent 55%);
+    background-attachment: fixed;
+  }
+
+  ::selection {
+    @apply bg-lime/25 text-white;
+  }
+
+  * {
+    @apply border-line;
+  }
+
+  :focus-visible {
+    @apply outline-none ring-2 ring-lime/40 ring-offset-2 ring-offset-ink;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-xl border border-line bg-panel;
+  }
+
+  .btn {
+    @apply inline-flex select-none items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition disabled:pointer-events-none disabled:opacity-50;
+  }
+
+  .btn-primary {
+    @apply btn bg-lime text-ink hover:bg-lime/90;
+  }
+
+  .btn-ghost {
+    @apply btn border border-line bg-panel-2 text-chalk hover:border-mute/40 hover:bg-panel-2/60;
+  }
+
+  .btn-danger {
+    @apply btn border border-red-500/30 bg-red-500/5 text-red-300 hover:bg-red-500/10;
+  }
+
+  .btn-sm {
+    @apply px-2.5 py-1.5 text-xs;
+  }
+
+  .input {
+    @apply w-full rounded-lg border border-line bg-ink-2 px-3 py-2 text-sm text-chalk placeholder:text-mute/70 focus:border-lime/60 focus:outline-none focus:ring-2 focus:ring-lime/15;
+  }
+
+  .label {
+    @apply block text-[11px] font-semibold uppercase tracking-[0.08em] text-mute;
+  }
+
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-line bg-panel-2 px-2.5 py-1 text-xs text-mute;
+  }
+
+  .table-head {
+    @apply text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-mute;
+  }
+
+  .link {
+    @apply text-lime underline-offset-2 hover:underline;
+  }
+
+  .mono {
+    @apply font-mono text-[12.5px];
+  }
+}
+
+@layer utilities {
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: #2c3140 transparent;
+  }
+}
