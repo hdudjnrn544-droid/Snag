@@ -2,12 +2,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../utils/api.js';
 import { formatBytes, formatDateTime, formatDuration, pathOf, relativeTime, shortUrl } from '../utils/format.js';
+import CloneProgress from '../components/CloneProgress.jsx';
 import Icon from '../components/Icon.jsx';
 import {
   EmptyState,
   Notice,
   PageHeader,
-  Progress,
   Spinner,
   StatusBadge,
   Tabs,
@@ -192,27 +192,7 @@ export default function CloneDetails() {
         </Notice>
       ) : null}
 
-      {running ? (
-        <section className="card p-4 sm:p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-sm text-chalk">
-              <Spinner className="h-4 w-4 text-lime" />
-              <span className="font-medium">{project.phase || 'Working'}</span>
-            </div>
-            <span className="font-mono text-sm text-lime">{project.progress}%</span>
-          </div>
-          <Progress value={project.progress} tone={project.status === 'queued' ? 'violet' : 'lime'} className="mt-3" />
-          <div className="mt-3 grid grid-cols-2 gap-2 text-xs text-mute sm:grid-cols-3">
-            <span>
-              <span className="font-mono text-chalk">{project.pagesCount}</span> pages captured
-            </span>
-            <span>
-              <span className="font-mono text-chalk">{project.assetsCount}</span> assets saved
-            </span>
-            <span className="col-span-2 sm:col-span-1">Updates live every few seconds</span>
-          </div>
-        </section>
-      ) : null}
+      {running ? <CloneProgress project={project} /> : null}
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {[

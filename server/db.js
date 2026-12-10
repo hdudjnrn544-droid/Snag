@@ -57,6 +57,12 @@ CREATE TABLE IF NOT EXISTS projects (
   finished_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS clone_drafts (
+  id TEXT PRIMARY KEY,
+  payload TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS pages (
   id TEXT PRIMARY KEY,
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -117,6 +123,17 @@ CREATE INDEX IF NOT EXISTS idx_assets_project ON assets(project_id);
 CREATE INDEX IF NOT EXISTS idx_errors_project ON errors(project_id);
 CREATE INDEX IF NOT EXISTS idx_projects_created ON projects(created_at);
 `);
+
+// Live crawl telemetry added after the first schema version.
+const ensureColumn = (table, column, definition) => {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!columns.some((entry) => entry.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+};
+ensureColumn('projects', 'current_url', 'TEXT');
+ensureColumn('projects', 'queued_pages', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('projects', 'assets_total', 'INTEGER NOT NULL DEFAULT 0');
 
 export const uid = (prefix = '') => prefix + crypto.randomBytes(8).toString('hex');
 export const nowIso = () => new Date().toISOString();

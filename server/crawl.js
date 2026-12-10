@@ -175,7 +175,7 @@ function markFailed(projectId, reason) {
   db.prepare(
     `UPDATE projects SET status = 'failed', phase = 'Failed', progress = 100,
        failure_reason = ?, pages_count = ?, assets_count = ?, errors_count = ?,
-       size_bytes = ?, finished_at = ? WHERE id = ?`,
+       size_bytes = ?, current_url = NULL, queued_pages = 0, finished_at = ? WHERE id = ?`,
   ).run(reason, counts.pages, counts.assets, counts.errors, counts.bytes, nowIso(), projectId);
 }
 
@@ -191,8 +191,9 @@ export async function runClone(projectId) {
   db.prepare(
     `UPDATE projects SET status = 'processing', progress = 3, phase = 'Fetching source page',
        started_at = COALESCE(started_at, ?), finished_at = NULL, failure_reason = NULL,
-       pages_count = 0, assets_count = 0, errors_count = 0, size_bytes = 0 WHERE id = ?`,
-  ).run(nowIso(), projectId);
+       pages_count = 0, assets_count = 0, errors_count = 0, size_bytes = 0,
+       current_url = ?, queued_pages = 1, assets_total = 0 WHERE id = ?`,
+  ).run(nowIso(), root.href, projectId);
 
   let errorCount = 0;
   const recordError = (stage, message, url) => {
@@ -245,6 +246,12 @@ export async function runClone(projectId) {
   try {
     while (queue.length && pagesFetched < cfg.maxPages) {
       const item = queue.shift();
+      db.prepare('UPDATE projects SET current_url = ?, queued_pages = ?, phase = ? WHERE id = ?').run(
+        item.url,
+        queue.length,
+        pagesFetched === 0 ? 'Fetching source page' : `Capturing page ${pagesFetched + 1}`,
+        projectId,
+      );
       try {
         const { res, buf, finalUrl } = await fetchWithTimeout(item.url);
         if (!res.ok) {
@@ -312,10 +319,14 @@ export async function runClone(projectId) {
 
         if (cfg.includeAssets) collectAssets($, finalUrl);
 
-        db.prepare('UPDATE projects SET pages_count = ?, progress = ?, phase = ? WHERE id = ?').run(
+        const expectedPages = Math.min(cfg.maxPages, pagesFetched + queue.length);
+        db.prepare(
+          'UPDATE projects SET pages_count = ?, progress = ?, phase = ?, queued_pages = ? WHERE id = ?',
+        ).run(
           pagesFetched,
-          Math.min(62, 5 + Math.round(55 * (pagesFetched / cfg.maxPages))),
+          Math.min(60, 5 + Math.round(55 * (expectedPages ? pagesFetched / expectedPages : 1))),
           `Captured ${pagesFetched} page${pagesFetched === 1 ? '' : 's'}`,
+          queue.length,
           projectId,
         );
       } catch (err) {
@@ -332,14 +343,19 @@ export async function runClone(projectId) {
     if (cfg.includeAssets && assetCandidates.size) {
       const list = [...assetCandidates.entries()].map(([url, meta], i) => ({ url, ...meta, i }));
       let processed = 0;
-      db.prepare('UPDATE projects SET progress = ?, phase = ? WHERE id = ?').run(
-        65,
+      db.prepare(
+        'UPDATE projects SET progress = ?, phase = ?, assets_total = ?, queued_pages = 0, current_url = ? WHERE id = ?',
+      ).run(
+        62,
         `Downloading ${list.length} asset${list.length === 1 ? '' : 's'}`,
+        list.length,
+        list[0].url,
         projectId,
       );
 
       await mapLimit(list, CONCURRENCY, async (asset) => {
         try {
+          db.prepare('UPDATE projects SET current_url = ? WHERE id = ?').run(asset.url, projectId);
           const { res, buf } = await fetchWithTimeout(asset.url, {
             accept: '*/*',
             timeout: ASSET_TIMEOUT_MS,
@@ -365,18 +381,27 @@ export async function runClone(projectId) {
           ).run(uid('as_'), projectId, asset.url, asset.type, 'failed', 0, null, describe(err), nowIso());
         } finally {
           processed += 1;
-          db.prepare('UPDATE projects SET progress = ?, assets_count = ? WHERE id = ?').run(
-            65 + Math.round(33 * (processed / list.length)),
+          db.prepare('UPDATE projects SET progress = ?, assets_count = ?, assets_total = ? WHERE id = ?').run(
+            62 + Math.round(33 * (processed / list.length)),
             assetsSaved,
+            list.length,
             projectId,
           );
         }
       });
     }
 
+    db.prepare(
+      'UPDATE projects SET progress = ?, phase = ?, current_url = NULL, queued_pages = 0 WHERE id = ?',
+    ).run(97, 'Bundling archive', projectId);
+
     // Point the captured HTML at the local copies so the archive opens standalone.
     if (savedAssets.size) {
-      db.prepare('UPDATE projects SET phase = ? WHERE id = ?').run('Rewriting captured markup', projectId);
+      db.prepare('UPDATE projects SET progress = ?, phase = ? WHERE id = ?').run(
+        98,
+        'Rewriting captured markup',
+        projectId,
+      );
       for (const page of pageFiles) {
         try {
           const $ = cheerio.load(fs.readFileSync(page.filePath, 'utf8'));
@@ -412,8 +437,9 @@ export async function runClone(projectId) {
 
     db.prepare(
       `UPDATE projects SET status = 'completed', progress = 100, phase = 'Clone ready', summary = ?,
-         pages_count = ?, assets_count = ?, errors_count = ?, size_bytes = ?, finished_at = ? WHERE id = ?`,
-    ).run(summary, pagesFetched, assetsSaved, errorCount, totalBytes, nowIso(), projectId);
+         pages_count = ?, assets_count = ?, errors_count = ?, size_bytes = ?, current_url = NULL,
+         queued_pages = 0, assets_total = ?, finished_at = ? WHERE id = ?`,
+    ).run(summary, pagesFetched, assetsSaved, errorCount, totalBytes, assetsSaved, nowIso(), projectId);
   } catch (err) {
     recordError('clone', describe(err), project.source_url);
     markFailed(projectId, describe(err));

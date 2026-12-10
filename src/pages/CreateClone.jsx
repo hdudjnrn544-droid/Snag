@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../utils/api.js';
+import { relativeTime } from '../utils/format.js';
 import Icon from '../components/Icon.jsx';
 import { Field, Notice, PageHeader, Spinner, Toggle } from '../components/ui.jsx';
 
@@ -20,30 +21,74 @@ const DELAY_OPTIONS = [
   { value: 2000, label: '2 seconds' },
 ];
 
+const DRAFT_FIELDS = [
+  'sourceUrl',
+  'name',
+  'maxPages',
+  'maxDepth',
+  'includeAssets',
+  'assetTypes',
+  'respectRobots',
+  'delayMs',
+];
+
+const defaultsFrom = (settings) => ({
+  sourceUrl: '',
+  name: '',
+  maxPages: settings.defaultMaxPages,
+  maxDepth: settings.defaultMaxDepth,
+  includeAssets: settings.defaultIncludeAssets,
+  assetTypes: settings.defaultAssetTypes,
+  respectRobots: settings.defaultRespectRobots,
+  delayMs: settings.defaultDelayMs,
+});
+
+const hostOf = (raw) => {
+  try {
+    return new URL(String(raw).trim()).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+};
+
+const pickDraft = (payload) => {
+  if (!payload || typeof payload !== 'object') return null;
+  const picked = {};
+  for (const key of DRAFT_FIELDS) {
+    if (payload[key] !== undefined) picked[key] = payload[key];
+  }
+  return Object.keys(picked).length ? picked : null;
+};
+
 export default function CreateClone() {
   const navigate = useNavigate();
   const [form, setForm] = useState(null);
+  const [defaults, setDefaults] = useState(null);
   const [fieldError, setFieldError] = useState('');
   const [error, setError] = useState('');
   const [loadingError, setLoadingError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [draftStatus, setDraftStatus] = useState('idle');
+  const [draftSavedAt, setDraftSavedAt] = useState(null);
+  const [draftRestored, setDraftRestored] = useState(false);
+  const [nameEdited, setNameEdited] = useState(false);
+  const dirtyRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
-    api
-      .getSettings()
-      .then(({ settings }) => {
+    Promise.all([api.getSettings(), api.getDraft().catch(() => ({ draft: null }))])
+      .then(([{ settings }, { draft }]) => {
         if (cancelled) return;
-        setForm({
-          sourceUrl: '',
-          name: '',
-          maxPages: settings.defaultMaxPages,
-          maxDepth: settings.defaultMaxDepth,
-          includeAssets: settings.defaultIncludeAssets,
-          assetTypes: settings.defaultAssetTypes,
-          respectRobots: settings.defaultRespectRobots,
-          delayMs: settings.defaultDelayMs,
-        });
+        const base = defaultsFrom(settings);
+        setDefaults(base);
+        const saved = pickDraft(draft?.payload);
+        setForm(saved ? { ...base, ...saved } : base);
+        if (saved) {
+          setDraftRestored(true);
+          setDraftStatus('saved');
+          setDraftSavedAt(draft.updatedAt);
+          setNameEdited(Boolean(saved.name));
+        }
       })
       .catch((err) => {
         if (!cancelled) setLoadingError(err.message);
@@ -53,7 +98,48 @@ export default function CreateClone() {
     };
   }, []);
 
-  const update = (patch) => setForm((prev) => ({ ...prev, ...patch }));
+  // Autosave the form as a draft so a half-filled clone survives a reload.
+  useEffect(() => {
+    if (!form || !dirtyRef.current) return undefined;
+    setDraftStatus('saving');
+    const timer = setTimeout(() => {
+      api
+        .saveDraft(form)
+        .then(({ draft }) => {
+          setDraftStatus('saved');
+          setDraftSavedAt(draft.updatedAt);
+        })
+        .catch(() => setDraftStatus('error'));
+    }, 700);
+    return () => clearTimeout(timer);
+  }, [form]);
+
+  const update = (patch) => {
+    dirtyRef.current = true;
+    setForm((prev) => ({ ...prev, ...patch }));
+  };
+
+  const changeUrl = (value) => {
+    if (fieldError) setFieldError('');
+    const patch = { sourceUrl: value };
+    // Automate the project name from the URL until the name is edited by hand.
+    if (!nameEdited) patch.name = hostOf(value);
+    update(patch);
+  };
+
+  const discardDraft = async () => {
+    dirtyRef.current = false;
+    setForm(defaults);
+    setDraftStatus('idle');
+    setDraftSavedAt(null);
+    setDraftRestored(false);
+    setNameEdited(false);
+    try {
+      await api.clearDraft();
+    } catch {
+      // A stale draft is harmless; the next save overwrites it.
+    }
+  };
 
   const toggleAssetType = (id) => {
     const next = form.assetTypes.includes(id)
@@ -138,6 +224,12 @@ export default function CreateClone() {
         </Link>
       </PageHeader>
 
+      {draftRestored ? (
+        <Notice tone="info" title="Draft restored">
+          Your last configuration was loaded and keeps saving automatically while you edit.
+        </Notice>
+      ) : null}
+
       <form onSubmit={submit} className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
         <div className="space-y-5">
           <section className="card p-4 sm:p-5">
@@ -161,10 +253,7 @@ export default function CreateClone() {
                     autoComplete="url"
                     placeholder="https://example.com"
                     value={form.sourceUrl}
-                    onChange={(e) => {
-                      update({ sourceUrl: e.target.value });
-                      if (fieldError) setFieldError('');
-                    }}
+                    onChange={(e) => changeUrl(e.target.value)}
                     className="input pl-9 font-mono text-[13px]"
                     aria-invalid={Boolean(fieldError)}
                   />
@@ -178,7 +267,10 @@ export default function CreateClone() {
                   type="text"
                   placeholder="Marketing site — December"
                   value={form.name}
-                  onChange={(e) => update({ name: e.target.value })}
+                  onChange={(e) => {
+                    setNameEdited(true);
+                    update({ name: e.target.value });
+                  }}
                   className="input"
                   maxLength={80}
                 />
@@ -338,7 +430,39 @@ export default function CreateClone() {
               </li>
             </ul>
 
-            <div className="mt-4 rounded-lg border border-line bg-ink-2 px-3 py-2.5">
+            <div className="mt-4 flex items-center justify-between gap-2 rounded-lg border border-line bg-ink-2 px-3 py-2">
+              <span className="flex items-center gap-1.5 text-[11px] text-mute">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    draftStatus === 'saved'
+                      ? 'bg-lime'
+                      : draftStatus === 'saving'
+                        ? 'animate-pulse bg-violet'
+                        : draftStatus === 'error'
+                          ? 'bg-red-400'
+                          : 'bg-mute/50'
+                  }`}
+                />
+                {draftStatus === 'saving'
+                  ? 'Saving draft…'
+                  : draftStatus === 'saved'
+                    ? `Draft saved ${relativeTime(draftSavedAt)}`
+                    : draftStatus === 'error'
+                      ? 'Draft could not be saved'
+                      : 'Edits save as a draft'}
+              </span>
+              {draftStatus === 'saved' ? (
+                <button
+                  type="button"
+                  onClick={discardDraft}
+                  className="text-[11px] font-medium text-mute underline underline-offset-2 hover:text-chalk"
+                >
+                  Discard
+                </button>
+              ) : null}
+            </div>
+
+            <div className="mt-3 rounded-lg border border-line bg-ink-2 px-3 py-2.5">
               <p className="text-xs leading-relaxed text-mute">
                 The archive contains captured HTML, downloaded assets and a manifest. Progress is tracked live on
                 the clone details page.

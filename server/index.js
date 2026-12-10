@@ -34,6 +34,9 @@ function mapProject(row) {
     status: row.status,
     progress: row.progress,
     phase: row.phase,
+    currentUrl: row.current_url || null,
+    queuedPages: row.queued_pages || 0,
+    assetsTotal: row.assets_total || 0,
     settings,
     summary: row.summary,
     failureReason: row.failure_reason,
@@ -100,6 +103,54 @@ const maskProvider = (row) => ({
   masked: row.masked,
   createdAt: row.created_at,
   lastUsedAt: row.last_used_at,
+});
+
+/* ------------------------------------ drafts --------------------------------- */
+
+const DRAFT_ID = 'current';
+const DRAFT_KEYS = [
+  'sourceUrl',
+  'name',
+  'maxPages',
+  'maxDepth',
+  'includeAssets',
+  'assetTypes',
+  'respectRobots',
+  'delayMs',
+];
+
+app.get('/api/drafts/current', (req, res) => {
+  const row = db.prepare('SELECT payload, updated_at FROM clone_drafts WHERE id = ?').get(DRAFT_ID);
+  if (!row) return res.json({ draft: null });
+  let payload = {};
+  try {
+    payload = JSON.parse(row.payload);
+  } catch {
+    payload = {};
+  }
+  res.json({ draft: { payload, updatedAt: row.updated_at } });
+});
+
+app.put('/api/drafts/current', (req, res) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const payload = {};
+  for (const key of DRAFT_KEYS) {
+    if (body[key] !== undefined) payload[key] = body[key];
+  }
+  const json = JSON.stringify(payload);
+  if (json.length > 20000) return res.status(413).json({ error: 'That draft is too large to save.' });
+
+  const updatedAt = nowIso();
+  db.prepare(
+    `INSERT INTO clone_drafts (id, payload, updated_at) VALUES (?,?,?)
+     ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at`,
+  ).run(DRAFT_ID, json, updatedAt);
+  res.json({ draft: { payload, updatedAt } });
+});
+
+app.delete('/api/drafts/current', (req, res) => {
+  db.prepare('DELETE FROM clone_drafts WHERE id = ?').run(DRAFT_ID);
+  res.json({ ok: true });
 });
 
 /* ----------------------------------- projects -------------------------------- */
@@ -181,6 +232,9 @@ app.post('/api/projects', (req, res) => {
     `INSERT INTO projects (id, name, source_url, status, progress, phase, settings, created_at)
      VALUES (?,?,?,?,?,?,?,?)`,
   ).run(id, projectName, checked.url.href, 'queued', 0, 'Queued', JSON.stringify(settings), nowIso());
+
+  // The form draft became a real clone, so it is no longer needed.
+  db.prepare('DELETE FROM clone_drafts WHERE id = ?').run(DRAFT_ID);
 
   startClone(id);
   const row = db.prepare('SELECT * FROM projects WHERE id = ?').get(id);
